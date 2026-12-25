@@ -1,0 +1,48 @@
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*~
+.*.swp
+.*.swo
+.*.swn
+.*.tmp
+
+# nano backup files
+*.save
+*.save.[0-9]*
+
+# VS Code
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/extensions.json
+.history/
+
+# Local secrets & runtime configs
+etc/agent.env
+*.local
+*.secret
+*.key
+*.pem
+
+# Agent state, spool, targets cache & logs
+var/
+state/
+spool/
+targets/
+logs/
+*.log
+*.pid
+
+# Build / release archives
+dist/
+build/
+releases/
+*.tar.gz
+*.tgz
+*.zip
+*.sha256
+
+# PHP / Composer (if ever added)
+vendor/
+composer.phar
