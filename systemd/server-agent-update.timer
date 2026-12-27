@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Server Agent Self Update Periodically
+
+[Timer]
+OnBootSec=5m
+OnUnitActiveSec=6h
+RandomizedDelaySec=2m
+Unit=server-agent-update.service
+
+[Install]
+WantedBy=timers.target

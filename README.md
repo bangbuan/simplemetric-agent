@@ -1,32 +1,100 @@
 # simplemetric-agent
 
-Lightweight server telemetry and network-probe agent for baremetal and VM hosts (Ubuntu 26.04, 24.04, and 22.04), built with **Bash** and **PHP CLI**.
+Agen telemetri server dan *network probe* yang ringan untuk host *bare-metal* maupun VM (Ubuntu 26.04, 24.04, dan 22.04), dibangun dengan **Bash** (tanpa folder `etc/` atau `var/`, seluruh data *writable* dikonsolidasikan ke `data/`).
 
-## Architecture Overview
+## Ringkasan Arsitektur & Mode Operasi
 
-- **Agent side (this repo):** Collects CPU, memory/swap, per-device disk I/O, Ethernet ingress/egress rates, and per-host HTTP/ping probes, then sends JSON payloads over IP + per-host token to a master server.
-- **Master side (separate repository):** Stores per-host target URL lists (synced daily around 05:00), authenticates agent tokens, ingests JSON batches, and renders human-readable dashboards.
+- **Mode `DEV` (direktori repo):** Khusus pengembangan dan pengujian lokal. Semua skrip membaca konfigurasi dan data dari `repo/data/*` (`agent.env`, `target.list`, `spool/`, `state/`, `logs/`, `update/`) dan memakai `AGENT_ENV=DEV`. File `pushall.sh` hanya ada di repo dan dikecualikan saat instalasi.
+- **Mode `PROD` (`/opt/server-agent`):** Instalasi aktif di server target dengan `AGENT_ENV=PROD`. Seluruh file *runtime* berada di `/opt/server-agent/data/*`, executable di `/opt/server-agent/bin/*`, dan dijalankan oleh `systemd`.
+- **Master side (repositori terpisah):** Menyimpan daftar target per host, memvalidasi kredensial agen (`AGENT_ID` / `AGENT_TOKEN`), menerima payload telemetri/spool, dan menyediakan paket pembaruan.
 
-## Repository Layout
+## Struktur Direktori
 
 ```text
 simplemetric-agent/
 ├── README.md
-├── scripts/
-│   └── init-layout.sh
+├── .gitignore
+├── agent.env.example
+├── version
 ├── bin/
+│   ├── install.sh
+│   ├── uninstall.sh
 │   ├── agentd.sh
+│   ├── ct.sh
+│   ├── probe-targets.sh
 │   ├── sync-targets.sh
+│   ├── spool-sender.sh
 │   └── self-update.sh
-├── php/
-│   ├── collect-telemetry.php
-│   ├── probe-targets.php
-│   └── spool-sender.php
-├── etc/
-│   └── agent.env.example
+├── data/
+│   ├── agent.env          # di-ignore git (lokal DEV)
+│   ├── agentid            # di-ignore git (lokal DEV)
+│   ├── token              # di-ignore git (lokal DEV)
+│   ├── target.list        # di-ignore git (lokal DEV)
+│   ├── state/
+│   ├── targets/
+│   ├── spool/
+│   ├── logs/
+│   └── update/
 └── systemd/
     ├── server-agent.service
     ├── server-agent-sync.service
     ├── server-agent-sync.timer
     ├── server-agent-update.service
     └── server-agent-update.timer
+```
+
+## Fungsi & Alur Tiap File
+
+- **`agent.env.example`:** Template variabel lingkungan (`AGENT_ENV=DEV`, interval *polling*, *timeout*, URL *master/upload/sync/update*, opsi `PROBE_UPLOAD_HTTP_BODY=0/1`).
+- **`bin/install.sh`:** Memasang agen ke `/opt/server-agent` (`AGENT_ENV=PROD`). Alur kredensial: membaca nilai lama di `/opt/server-agent/data/` bila ada, prompt interaktif jika kosong, dan `exit 1` jika tetap kosong. Menyalin `bin/*.sh` kecuali `pushall.sh`, memasang unit `systemd`, lalu menjalankan `/opt/server-agent/bin/sync-targets.sh` (tidak menyalin `data/target.list` dari repo).
+- **`bin/uninstall.sh`:** Khusus pembersihan `PROD`. Menolak jalan bila bukan dari `/opt/server-agent`, menghentikan/menonaktifkan unit `systemd`, menghapus file unit di `/etc/systemd/system/`, dan menghapus `/opt/server-agent` tanpa menyentuh repo.
+- **`bin/agentd.sh`:** Loop daemon utama dengan `flock` di `data/state/agentd.lock` dan *graceful stop* (`TERM`/`INT`). Memanggil `ct.sh --env=... --upload` sesuai `INTERVAL`.
+- **`bin/ct.sh`:** Mengumpulkan metrik `/proc` (`uptime`, `loadavg`, `stat`, `meminfo`, `diskstats`, `net/dev`), menjalankan *probe* target, dan mendukung mode `raw`, `--spool`, `--upload` (dengan *fallback* ke spool bila gagal), `--env=`, `--targets=`, `--out=`, serta `PROBE_UPLOAD_HTTP_BODY=0/1`.
+- **`bin/probe-targets.sh`:** Utilitas uji *probe* manual dari `data/target.list` dengan keluaran `text` atau `--jsonl` dan opsi `--out=`.
+- **`bin/sync-targets.sh`:** Mengunduh daftar target terbaru dari server *master* (mendukung `ETag`/`If-None-Match` dan `flock`), lalu menulis atomik ke `data/target.list`.
+- **`bin/spool-sender.sh`:** Mengirim ulang antrean `*.raw` di `data/spool/` secara berurutan (dengan batas batch dan `flock`), menghapus file yang sukses terkirim.
+- **`bin/self-update.sh`:** Khusus `AGENT_ENV=PROD`. Mengunduh paket pembaruan, memverifikasi SHA-256 (bila diatur), memperbarui `bin/*.sh` (kecuali `pushall.sh`) dan unit `systemd`, memperbarui `data/version`, lalu me-restart layanan.
+- **`systemd/*`:** Unit `server-agent.service` (daemon), `server-agent-sync.{service,timer}`, dan `server-agent-update.{service,timer}` yang menunjuk langsung ke `/opt/server-agent`.
+
+## System Requirements
+
+- **OS:** Ubuntu 22.04, 24.04, atau 26.04 (dengan `systemd` untuk mode `PROD`).
+- **Paket & utilitas:** `bash`, `curl`, `coreutils`, `util-linux` (`flock`), `tar`, `gzip`, `sha256sum`, `awk`, `sed`, `grep`, serta `logger` (opsional untuk syslog).
+- **Akses:** `root` atau `sudo` untuk `install.sh`, `uninstall.sh`, dan pengelolaan unit `systemd`.
+- **Jaringan:** Akses HTTPS/HTTP keluar ke *endpoint* *master* (sinkronisasi target, *upload* telemetri/spool, dan *self-update*).
+
+## Instalasi & Pengujian
+
+### Pengujian di repo (`DEV`)
+
+```bash
+./bin/probe-targets.sh --jsonl
+./bin/ct.sh --out=/tmp/sample.raw
+```
+
+### Instalasi ke produksi (`PROD`)
+
+```bash
+sudo ./bin/install.sh
+```
+
+Verifikasi status layanan:
+
+```bash
+systemctl status server-agent.service --no-pager
+systemctl list-timers --all | grep server-agent
+```
+
+## Uninstall (`PROD`)
+
+Hanya dijalankan dari direktori instalasi produksi:
+
+```bash
+sudo /opt/server-agent/bin/uninstall.sh
+```
+
+Untuk mode non-interaktif:
+
+```bash
+sudo /opt/server-agent/bin/uninstall.sh --yes
+```

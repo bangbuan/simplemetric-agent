@@ -1,0 +1,10 @@
+[Unit]
+Description=Server Agent Sync Targets
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/server-agent
+EnvironmentFile=/opt/server-agent/data/agent.env
+ExecStart=/opt/server-agent/bin/sync-targets.sh

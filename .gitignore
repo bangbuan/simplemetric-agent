@@ -6,8 +6,6 @@ Thumbs.db
 .*.swo
 .*.swn
 .*.tmp
-
-# nano backup files
 *.save
 *.save.[0-9]*
 
@@ -18,23 +16,13 @@ Thumbs.db
 !.vscode/extensions.json
 .history/
 
-# Data
+# Local data, secrets & runtime artifacts
 data/*
 !data/.gitkeep
-
-# Local secrets & runtime configs
-etc/agent.env
 *.local
 *.secret
 *.key
 *.pem
-
-# Agent state, spool, targets cache & logs
-var/
-state/
-spool/
-targets/
-logs/
 *.log
 *.pid
 
@@ -46,7 +34,3 @@ releases/
 *.tgz
 *.zip
 *.sha256
-
-# PHP / Composer (if ever added)
-vendor/
-composer.phar
