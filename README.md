@@ -1,6 +1,6 @@
 # simplemetric-agent
 
-Agen telemetri server dan *network probe* yang ringan untuk host *bare-metal* maupun VM (Ubuntu 26.04, 24.04, dan 22.04), dibangun dengan **Bash** (tanpa folder `etc/` atau `var/`, seluruh data *writable* dikonsolidasikan ke `data/`).
+Agen telemetri server dan *network probe* yang ringan untuk host *bare-metal* maupun VM (Ubuntu 26.04, 24.04, dan 22.04), dibangun dengan **Bash** . Seluruh data *writable* dikonsolidasikan ke `data/`.
 
 ## Ringkasan Arsitektur & Mode Operasi
 
@@ -26,10 +26,6 @@ simplemetric-agent/
 │   ├── spool-sender.sh
 │   └── self-update.sh
 ├── data/
-│   ├── agent.env          # di-ignore git (lokal DEV)
-│   ├── agentid            # di-ignore git (lokal DEV)
-│   ├── token              # di-ignore git (lokal DEV)
-│   ├── target.list        # di-ignore git (lokal DEV)
 │   ├── state/
 │   ├── targets/
 │   ├── spool/
