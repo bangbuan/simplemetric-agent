@@ -3,7 +3,7 @@ Description=Run Server Agent Sync Targets Periodically
 
 [Timer]
 OnBootSec=1m
-OnUnitActiveSec=15m
+OnUnitActiveSec=60m
 RandomizedDelaySec=30s
 Unit=server-agent-sync.service
 

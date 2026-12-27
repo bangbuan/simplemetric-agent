@@ -98,4 +98,3 @@ Untuk mode non-interaktif:
 ```bash
 sudo /opt/server-agent/bin/uninstall.sh --yes
 ```
-````[cite: 3]
