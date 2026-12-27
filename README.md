@@ -19,6 +19,7 @@ simplemetric-agent/
 ├── bin/
 │   ├── install.sh
 │   ├── uninstall.sh
+│   ├── svc.sh
 │   ├── agentd.sh
 │   ├── ct.sh
 │   ├── probe-targets.sh
@@ -44,6 +45,7 @@ simplemetric-agent/
 - **`agent.env.example`:** Template variabel lingkungan (`AGENT_ENV=DEV`, interval *polling*, *timeout*, URL *master/upload/sync/update*, opsi `PROBE_UPLOAD_HTTP_BODY=0/1`).
 - **`bin/install.sh`:** Memasang agen ke `/opt/server-agent` (`AGENT_ENV=PROD`). Alur kredensial: membaca nilai lama di `/opt/server-agent/data/` bila ada, prompt interaktif jika kosong, dan `exit 1` jika tetap kosong. Menyalin `bin/*.sh` kecuali `pushall.sh`, memasang unit `systemd`, lalu menjalankan `/opt/server-agent/bin/sync-targets.sh` (tidak menyalin `data/target.list` dari repo).
 - **`bin/uninstall.sh`:** Khusus pembersihan `PROD`. Menolak jalan bila bukan dari `/opt/server-agent`, menghentikan/menonaktifkan unit `systemd`, menghapus file unit di `/etc/systemd/system/`, dan menghapus `/opt/server-agent` tanpa menyentuh repo.
+- **`bin/svc.sh`:** Skrip *maintenance* khusus `PROD` untuk mengelola seluruh unit `systemd` (`start`, `stop`, `restart`, `status`). Saat `stop`, ikut menghentikan unit `oneshot` (`sync.service` & `update.service`) bila sedang berjalan; saat `restart`, menjalankan `daemon-reload` terlebih dahulu.
 - **`bin/agentd.sh`:** Loop daemon utama dengan `flock` di `data/state/agentd.lock` dan *graceful stop* (`TERM`/`INT`). Memanggil `ct.sh --env=... --upload` sesuai `INTERVAL`.
 - **`bin/ct.sh`:** Mengumpulkan metrik `/proc` (`uptime`, `loadavg`, `stat`, `meminfo`, `diskstats`, `net/dev`), menjalankan *probe* target, dan mendukung mode `raw`, `--spool`, `--upload` (dengan *fallback* ke spool bila gagal), `--env=`, `--targets=`, `--out=`, serta `PROBE_UPLOAD_HTTP_BODY=0/1`.
 - **`bin/probe-targets.sh`:** Utilitas uji *probe* manual dari `data/target.list` dengan keluaran `text` atau `--jsonl` dan opsi `--out=`.
@@ -56,7 +58,7 @@ simplemetric-agent/
 
 - **OS:** Ubuntu 22.04, 24.04, atau 26.04 (dengan `systemd` untuk mode `PROD`).
 - **Paket & utilitas:** `bash`, `curl`, `coreutils`, `util-linux` (`flock`), `tar`, `gzip`, `sha256sum`, `awk`, `sed`, `grep`, serta `logger` (opsional untuk syslog).
-- **Akses:** `root` atau `sudo` untuk `install.sh`, `uninstall.sh`, dan pengelolaan unit `systemd`.
+- **Akses:** `root` atau `sudo` untuk `install.sh`, `uninstall.sh`, `svc.sh`, dan pengelolaan unit `systemd`.
 - **Jaringan:** Akses HTTPS/HTTP keluar ke *endpoint* *master* (sinkronisasi target, *upload* telemetri/spool, dan *self-update*).
 
 ## Instalasi & Pengujian
@@ -74,11 +76,13 @@ simplemetric-agent/
 sudo ./bin/install.sh
 ```
 
-Verifikasi status layanan:
+### Maintenance layanan (`PROD`)
 
 ```bash
-systemctl status server-agent.service --no-pager
-systemctl list-timers --all | grep server-agent
+sudo /opt/server-agent/bin/svc.sh status
+sudo /opt/server-agent/bin/svc.sh start
+sudo /opt/server-agent/bin/svc.sh stop
+sudo /opt/server-agent/bin/svc.sh restart
 ```
 
 ## Uninstall (`PROD`)
@@ -94,3 +98,4 @@ Untuk mode non-interaktif:
 ```bash
 sudo /opt/server-agent/bin/uninstall.sh --yes
 ```
+````[cite: 3]
