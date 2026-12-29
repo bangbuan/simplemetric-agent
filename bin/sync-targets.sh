@@ -41,7 +41,7 @@ AGENT_TOKEN="${AGENT_TOKEN:-}"
 [[ -n "$AGENT_TOKEN" || ! -r "${DATA_DIR}/token" ]] || AGENT_TOKEN="$(tr -d '[:space:]' < "${DATA_DIR}/token")"
 
 MASTER_BASE_URL="${MASTER_BASE_URL:-}"
-SYNC_TARGET_URL="${SYNC_TARGET_URL:-${MASTER_BASE_URL:+${MASTER_BASE_URL}/synctarget}}"
+SYNC_TARGET_URL="${SYNC_TARGET_URL:-${MASTER_BASE_URL:+${MASTER_BASE_URL}/getprobelist.php}}"
 
 if [[ -z "$SYNC_TARGET_URL" ]]; then
   log "SYNC_TARGET_URL / MASTER_BASE_URL belum diatur."
@@ -107,5 +107,11 @@ else
   log "Target diperbarui di ${TARGETS_FILE}."
 fi
 
-NEW_ETAG="$(awk 'BEGIN{IGNORECASE=1} /^etag:/ {sub(/^[^:]+:[[:space:]]*/, ""); gsub(/\r$/, ""); print; exit}' "$TMP_HDR" 2>/dev/null || true)"
-[[ -n "$NEW_ETAG" ]] && printf '%s\n' "$NEW_ETAG" > "$ETAG_FILE"
+# Catatan: di Ubuntu `awk` = mawk yang tidak mendukung IGNORECASE, jadi ambil
+# header ETag dengan grep -i (nama header dari server: `ETag:`).
+NEW_ETAG="$(grep -i '^etag:' "$TMP_HDR" 2>/dev/null | tail -n 1 | sed 's/^[^:]*:[[:space:]]*//' | tr -d '\r' || true)"
+if [[ -n "$NEW_ETAG" ]]; then
+  printf '%s\n' "$NEW_ETAG" > "$ETAG_FILE"
+fi
+
+exit 0

@@ -42,6 +42,8 @@ units=(
   "server-agent.service"
   "server-agent-sync.service"
   "server-agent-sync.timer"
+  "server-agent-spool.service"
+  "server-agent-spool.timer"
   "server-agent-update.service"
   "server-agent-update.timer"
 )

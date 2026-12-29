@@ -11,11 +11,13 @@ ACTION="${1:-status}"
 UNITS=(
   "server-agent.service"
   "server-agent-sync.timer"
+  "server-agent-spool.timer"
   "server-agent-update.timer"
 )
 
 ONESHOT_UNITS=(
   "server-agent-sync.service"
+  "server-agent-spool.service"
   "server-agent-update.service"
 )
 

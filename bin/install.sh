@@ -143,6 +143,7 @@ done
 
 systemctl daemon-reload
 systemctl enable --now server-agent-sync.timer
+systemctl enable --now server-agent-spool.timer
 systemctl enable --now server-agent-update.timer
 systemctl enable --now server-agent.service
 

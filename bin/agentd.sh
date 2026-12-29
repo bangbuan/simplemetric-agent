@@ -34,6 +34,7 @@ flock -n 9 || {
 }
 
 RUNNING=1
+FAIL_STATE=0
 trap 'RUNNING=0' TERM INT
 
 log "Mulai loop (interval=${INTERVAL}s, data_dir=${DATA_DIR})."
@@ -42,7 +43,17 @@ while [[ "$RUNNING" -eq 1 ]]; do
   tick_start="$(date +%s)"
 
   if [[ -x "$CT_BIN" ]]; then
-    "$CT_BIN" --env="$ENV_FILE" --upload || true
+    ct_rc=0
+    "$CT_BIN" --env="$ENV_FILE" --upload || ct_rc=$?
+    if [[ "$ct_rc" -ne 0 ]]; then
+      if [[ "$FAIL_STATE" -eq 0 ]]; then
+        log "Upload gagal (rc=${ct_rc}); payload disimpan ke spool."
+        FAIL_STATE=1
+      fi
+    elif [[ "$FAIL_STATE" -eq 1 ]]; then
+      log "Upload kembali normal."
+      FAIL_STATE=0
+    fi
   else
     log "Error: ${CT_BIN} tidak executable."
   fi

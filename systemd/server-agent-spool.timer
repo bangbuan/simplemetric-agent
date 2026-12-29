@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Server Agent Spool Replay Periodically
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=5s
+Unit=server-agent-spool.service
+
+[Install]
+WantedBy=timers.target

@@ -53,8 +53,21 @@ AGENT_TOKEN="${AGENT_TOKEN:-}"
 [[ -n "$AGENT_ID" || ! -r "${DATA_DIR}/agentid" ]] || AGENT_ID="$(tr -d '[:space:]' < "${DATA_DIR}/agentid")"
 [[ -n "$AGENT_TOKEN" || ! -r "${DATA_DIR}/token" ]] || AGENT_TOKEN="$(tr -d '[:space:]' < "${DATA_DIR}/token")"
 
-CURRENT_VERSION="0"
-[[ -r "$VERSION_FILE" ]] && CURRENT_VERSION="$(tr -d '[:space:]' < "$VERSION_FILE" || echo 0)"
+read_version() {
+  local file="$1"
+  local raw=""
+  [[ -r "$file" ]] || { printf ''; return 0; }
+  raw="$(tr -d '\r\n' < "$file" 2>/dev/null || true)"
+  raw="${raw#VERSION=}"
+  raw="${raw#\"}"
+  raw="${raw%\"}"
+  raw="${raw#\'}"
+  raw="${raw%\'}"
+  printf '%s' "$raw"
+}
+
+CURRENT_VERSION="$(read_version "$VERSION_FILE")"
+[[ -n "$CURRENT_VERSION" ]] || CURRENT_VERSION="0"
 
 mkdir -p "$UPDATE_DIR" "$(dirname "$LOCK_FILE")"
 
@@ -95,7 +108,8 @@ tar -xzf "$PKG_FILE" -C "$TMP_DIR"
 
 NEW_VERSION="$CURRENT_VERSION"
 if [[ -r "${TMP_DIR}/version" ]]; then
-  NEW_VERSION="$(tr -d '[:space:]' < "${TMP_DIR}/version")"
+  NEW_VERSION="$(read_version "${TMP_DIR}/version")"
+  [[ -n "$NEW_VERSION" ]] || NEW_VERSION="$CURRENT_VERSION"
 fi
 
 if [[ "$NEW_VERSION" == "$CURRENT_VERSION" ]]; then
@@ -124,7 +138,7 @@ fi
 printf '%s\n' "$NEW_VERSION" > "$VERSION_FILE"
 chmod 644 "$VERSION_FILE"
 
-systemctl restart server-agent-sync.timer server-agent-update.timer 2>/dev/null || true
+systemctl restart server-agent-sync.timer server-agent-spool.timer server-agent-update.timer 2>/dev/null || true
 systemctl restart server-agent.service 2>/dev/null || true
 
 log "Update selesai: ${CURRENT_VERSION} -> ${NEW_VERSION}."
