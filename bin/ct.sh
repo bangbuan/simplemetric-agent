@@ -111,7 +111,7 @@ collect_metrics() {
 
       if ((getline line < state_in) > 0) {
         do {
-          if (line ~ /^[a-z_]+=[0-9]+$/) {
+          if (line ~ /^[A-Za-z0-9_.]+=[0-9]+$/) {
             split(line, kv, "=")
             st[kv[1]] = kv[2]
           }
@@ -157,6 +157,13 @@ collect_metrics() {
       if (is_phys_disk($3)) {
         rd_sec += $6
         wr_sec += $10
+        dev_rd[$3] = $6
+        dev_wr[$3] = $10
+        if (!($3 in dev_seen)) {
+          dev_seen[$3] = 1
+          dev_n++
+          dev_names[dev_n] = $3
+        }
       }
       next
     }
@@ -207,6 +214,38 @@ collect_metrics() {
         net_tx_bps = d * 1.0 / dt_sec
       }
 
+      # I/O per device fisik (sd*/vd*/xvd*/hd*/nvme*) dalam byte/detik.
+      if (dev_n > 0) {
+        # Urutkan nama device agar urutan baris deterministik (insertion sort).
+        for (i = 2; i <= dev_n; i++) {
+          key = dev_names[i]
+          j = i - 1
+          while (j >= 1 && dev_names[j] > key) {
+            dev_names[j + 1] = dev_names[j]
+            j--
+          }
+          dev_names[j + 1] = key
+        }
+
+        for (i = 1; i <= dev_n; i++) {
+          dev = dev_names[i]
+          rb = ""
+          wb = ""
+          krd = "disk." dev ".rd"
+          kwr = "disk." dev ".wr"
+          if (have_prev && now > prev_epoch && (krd in st)) {
+            dt_dev = now - prev_epoch
+            d = dev_rd[dev] - (st[krd] + 0)
+            if (d < 0) d = 0
+            rb = d * 512.0 / dt_dev
+            d = dev_wr[dev] - (st[kwr] + 0)
+            if (d < 0) d = 0
+            wb = d * 512.0 / dt_dev
+          }
+          printf "diskio|%s|%s|%s\n", dev, fmt(rb), fmt(wb)
+        }
+      }
+
       printf "ts_epoch=%d\n", now
       printf "uptime_sec=%s\n", fmt(uptime_sec)
       printf "load_1m=%s\n", fmt(load_1m)
@@ -222,6 +261,12 @@ collect_metrics() {
 
       printf "epoch=%d\ncpu_total=%.0f\ncpu_idle=%.0f\ndisk_rd_sec=%.0f\ndisk_wr_sec=%.0f\nnet_rx=%.0f\nnet_tx=%.0f\n", \
         now, ((cpu_total == "") ? 0 : cpu_total + 0), cpu_idle + 0, rd_sec + 0, wr_sec + 0, rx + 0, tx + 0 > state_out
+
+      for (i = 1; i <= dev_n; i++) {
+        dev = dev_names[i]
+        printf "disk.%s.rd=%.0f\ndisk.%s.wr=%.0f\n", dev, dev_rd[dev] + 0, dev, dev_wr[dev] + 0 > state_out
+      }
+
       close(state_out)
     }
   ' "${proc_files[@]}"
