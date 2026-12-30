@@ -13,6 +13,7 @@ SPOOL_DIR="${DATA_DIR}/spool"
 
 OUT_FILE=""
 MODE="raw" # raw | spool | upload
+FORCE_PROBES=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -21,6 +22,7 @@ while [[ $# -gt 0 ]]; do
     --out=*) OUT_FILE="${1#*=}" ;;
     --spool) MODE="spool" ;;
     --upload) MODE="upload" ;;
+    --force-probes) FORCE_PROBES=1 ;;
     *) echo "Argumen tidak dikenal: $1" >&2; exit 2 ;;
   esac
   shift
@@ -42,6 +44,11 @@ CURL_CONNECT_TIMEOUT="${CURL_CONNECT_TIMEOUT:-3}"
 TLS_INSECURE="${TLS_INSECURE:-0}"
 PROBE_UPLOAD_HTTP_BODY="${PROBE_UPLOAD_HTTP_BODY:-0}"
 PAYLOAD_INCLUDE_PROC="${PAYLOAD_INCLUDE_PROC:-0}"
+
+# Probe dijalankan tiap PROBE_INTERVAL detik (default 180 = 3 menit).
+# 0 = jalankan di setiap tick (perilaku lama).
+PROBE_INTERVAL="${PROBE_INTERVAL:-180}"
+[[ "$PROBE_INTERVAL" =~ ^[0-9]+$ ]] || PROBE_INTERVAL=180
 
 AGENT_ID="${AGENT_ID:-}"
 AGENT_TOKEN="${AGENT_TOKEN:-}"
@@ -74,6 +81,7 @@ TS_EPOCH="$(date +%s)"
 TS_ISO="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 BOUNDARY="===CT_RAW_V1_${TS_EPOCH}_$$==="
 METRICS_STATE="${STATE_DIR}/metrics.state"
+PROBE_STATE="${STATE_DIR}/probe.last"
 
 # Menghitung metrik dari /proc dan mencetak format key=value yang dibaca master.
 # State pembanding (delta CPU/disk/net) disimpan di data/state/metrics.state.
@@ -290,6 +298,29 @@ emit_probe() {
     "$name" "$method" "${rc:-0}" "${code:-0}" "${time_s:-0}" "${bytes:-0}" "$err_msg"
 }
 
+# Menentukan apakah probe perlu dijalankan pada tick ini.
+# Probe dijalankan tiap PROBE_INTERVAL detik (default 180 = 3 menit);
+# state terakhir disimpan di data/state/probe.last.
+probe_due() {
+  if [[ "$FORCE_PROBES" == "1" || "$PROBE_INTERVAL" == "0" ]]; then
+    return 0
+  fi
+
+  local last=""
+  if [[ -r "$PROBE_STATE" ]]; then
+    last="$(tr -d '[:space:]' < "$PROBE_STATE" 2>/dev/null || true)"
+  fi
+
+  # Belum pernah probe (state belum ada / tidak valid) → jalankan sekarang.
+  [[ "$last" =~ ^[0-9]+$ ]] || return 0
+  # Jam mundur (reboot/NTP) → anggap jatuh tempo.
+  if (( last > TS_EPOCH )); then
+    return 0
+  fi
+
+  (( TS_EPOCH - last >= PROBE_INTERVAL ))
+}
+
 run_probes() {
   local file="$1"
   local line name method timeout_sec curl_args
@@ -368,8 +399,10 @@ build_payload() {
     collect_metrics "$TS_EPOCH"
     printf 'agent_version=%s\n' "$AGENT_VERSION"
 
-    if [[ -r "$TARGETS_FILE" ]]; then
+    if [[ -r "$TARGETS_FILE" ]] && probe_due; then
       run_probes "$TARGETS_FILE"
+      mkdir -p "$STATE_DIR" 2>/dev/null || true
+      printf '%s\n' "$TS_EPOCH" > "$PROBE_STATE" 2>/dev/null || true
     fi
 
     if [[ "$PAYLOAD_INCLUDE_PROC" == "1" ]]; then
