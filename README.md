@@ -44,8 +44,8 @@ simplemetric-agent/
 
 ## Fungsi & Alur Tiap File
 
-- **`agent.env.example`:** Template variabel lingkungan (`AGENT_ENV=DEV`, interval *polling*, *timeout*, URL *master/upload/sync/update*, opsi `PROBE_UPLOAD_HTTP_BODY=0/1`, `PAYLOAD_INCLUDE_PROC=0/1`). `SYNC_TARGET_URL` dan `UPLOAD_URL` HARUS menunjuk ke endpoint nyata di master (`published/getprobelist.php` dan `published/upload.php`).
-- **`bin/install.sh`:** Memasang agen ke `/opt/server-agent` (`AGENT_ENV=PROD`). Alur kredensial: membaca nilai lama di `/opt/server-agent/data/` bila ada, prompt interaktif jika kosong, dan `exit 1` jika tetap kosong. Menyalin `bin/*.sh` kecuali `pushall.sh`, memasang unit `systemd`, lalu menjalankan `/opt/server-agent/bin/sync-targets.sh` (tidak menyalin `data/target.list` dari repo).
+- **`agent.env.example`:** Template variabel lingkungan (`AGENT_ENV=DEV`, interval *polling*, *timeout*, URL *master/upload/sync*, opsi `PROBE_UPLOAD_HTTP_BODY=0/1`, `PAYLOAD_INCLUDE_PROC=0/1`). `SYNC_TARGET_URL` dan `UPLOAD_URL` HARUS menunjuk ke endpoint nyata di master (`published/getprobelist.php` dan `published/upload.php`). Saat instalasi, `install.sh` menambahkan `REPO_DIR` (lokasi repo) ke `agent.env` dan `data/repodir`.
+- **`bin/install.sh`:** Memasang agen ke `/opt/server-agent` (`AGENT_ENV=PROD`). Alur kredensial: membaca nilai lama di `/opt/server-agent/data/` bila ada, prompt interaktif jika kosong, dan `exit 1` jika tetap kosong. Menyalin `bin/*.sh` kecuali `pushall.sh` (atomik via file sementara + `mv`, aman saat dipanggil oleh `self-update.sh`), menyimpan `REPO_DIR` (lokasi repo) ke `agent.env` dan `data/repodir`, memasang unit `systemd`, lalu menjalankan `/opt/server-agent/bin/sync-targets.sh` (tidak menyalin `data/target.list` dari repo).
 - **`bin/uninstall.sh`:** Khusus pembersihan `PROD`. Menolak jalan bila bukan dari `/opt/server-agent`, menghentikan/menonaktifkan unit `systemd`, menghapus file unit di `/etc/systemd/system/`, dan menghapus `/opt/server-agent` tanpa menyentuh repo.
 - **`bin/svc.sh`:** Skrip *maintenance* khusus `PROD` untuk mengelola seluruh unit `systemd` (`start`, `stop`, `restart`, `status`). Saat `stop`, ikut menghentikan unit `oneshot` (`sync.service` & `update.service`) bila sedang berjalan; saat `restart`, menjalankan `daemon-reload` terlebih dahulu.
 - **`bin/agentd.sh`:** Loop daemon utama dengan `flock` di `data/state/agentd.lock` dan *graceful stop* (`TERM`/`INT`). Memanggil `ct.sh --env=... --upload` sesuai `INTERVAL`.
@@ -53,7 +53,7 @@ simplemetric-agent/
 - **`bin/probe-targets.sh`:** Utilitas uji *probe* manual dari `data/target.list` dengan keluaran `text` atau `--jsonl` dan opsi `--out=`.
 - **`bin/sync-targets.sh`:** Mengunduh daftar target terbaru dari server *master* (mendukung `ETag`/`If-None-Match` dan `flock`), lalu menulis atomik ke `data/target.list`.
 - **`bin/spool-sender.sh`:** Mengirim ulang antrean `*.raw` di `data/spool/` secara berurutan (dengan batas batch dan `flock`), menghapus file yang sukses terkirim. Mengirim header `X-Replay: 1` (dan `X-Spool-Replay: 1`) agar master menandai sample sebagai `is_replay=1`. Dijadwalkan oleh `server-agent-spool.timer` setiap 30 detik.
-- **`bin/self-update.sh`:** Khusus `AGENT_ENV=PROD`. Mengunduh paket pembaruan, memverifikasi SHA-256 (bila diatur), memperbarui `bin/*.sh` (kecuali `pushall.sh`) dan unit `systemd`, memperbarui `data/version`, lalu me-restart layanan.
+- **`bin/self-update.sh`:** Khusus `AGENT_ENV=PROD`. Membaca `REPO_DIR` (dari `agent.env`, fallback `data/repodir`), lalu: (1) `git fetch --prune` + `git merge --ff-only @{u}` di repo (hanya menarik; tidak pernah commit/push), (2) membandingkan versi repo (`$REPO_DIR/version`) dengan versi terpasang (`data/version`), (3) bila berbeda menjalankan `$REPO_DIR/bin/install.sh` (installer dari kode terbaru). Tidak memerlukan `UPDATE_URL`.
 - **`systemd/*`:** Unit `server-agent.service` (daemon), `server-agent-sync.{service,timer}`, `server-agent-spool.{service,timer}`, dan `server-agent-update.{service,timer}` yang menunjuk langsung ke `/opt/server-agent`.
 
 ## System Requirements
@@ -61,7 +61,7 @@ simplemetric-agent/
 - **OS:** Ubuntu 22.04, 24.04, atau 26.04 (dengan `systemd` untuk mode `PROD`).
 - **Paket & utilitas:** `bash`, `curl`, `coreutils`, `util-linux` (`flock`), `tar`, `gzip`, `sha256sum`, `awk`, `sed`, `grep`, serta `logger` (opsional untuk syslog).
 - **Akses:** `root` atau `sudo` untuk `install.sh`, `uninstall.sh`, `svc.sh`, dan pengelolaan unit `systemd`.
-- **Jaringan:** Akses HTTPS/HTTP keluar ke *endpoint* *master* (sinkronisasi target, *upload* telemetri/spool, dan *self-update*).
+- **Jaringan:** Akses HTTPS/HTTP keluar ke *endpoint* *master* (sinkronisasi target dan *upload* telemetri/spool), serta akses Git remote untuk `self-update`.
 
 ## Instalasi & Pengujian
 

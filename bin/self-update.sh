@@ -2,12 +2,17 @@
 set -u
 set -o pipefail
 
+# Self-update agen (khusus AGENT_ENV=PROD):
+#   1. git fetch + merge --ff-only di REPO_DIR (hanya tarik, tidak pernah commit/push)
+#   2. bandingkan versi repo (REPO_DIR/version) dengan versi terpasang (data/version)
+#   3. bila berbeda, jalankan REPO_DIR/bin/install.sh (installer dari kode terbaru)
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DATA_DIR="${BASE_DIR}/data"
 ENV_FILE="${DATA_DIR}/agent.env"
 VERSION_FILE="${DATA_DIR}/version"
-UPDATE_DIR="${DATA_DIR}/update"
+REPO_FILE="${DATA_DIR}/repodir"
 LOCK_FILE="${DATA_DIR}/state/self-update.lock"
 LOG_TAG="server-agent-update"
 
@@ -37,22 +42,6 @@ if [[ "$AGENT_ENV" != "PROD" ]]; then
   exit 0
 fi
 
-UPDATE_URL="${UPDATE_URL:-}"
-UPDATE_SHA256_URL="${UPDATE_SHA256_URL:-}"
-HTTP_TIMEOUT="${HTTP_TIMEOUT:-30}"
-CURL_CONNECT_TIMEOUT="${CURL_CONNECT_TIMEOUT:-10}"
-TLS_INSECURE="${TLS_INSECURE:-0}"
-
-if [[ -z "$UPDATE_URL" ]]; then
-  log "UPDATE_URL belum diatur, skip."
-  exit 0
-fi
-
-AGENT_ID="${AGENT_ID:-}"
-AGENT_TOKEN="${AGENT_TOKEN:-}"
-[[ -n "$AGENT_ID" || ! -r "${DATA_DIR}/agentid" ]] || AGENT_ID="$(tr -d '[:space:]' < "${DATA_DIR}/agentid")"
-[[ -n "$AGENT_TOKEN" || ! -r "${DATA_DIR}/token" ]] || AGENT_TOKEN="$(tr -d '[:space:]' < "${DATA_DIR}/token")"
-
 read_version() {
   local file="$1"
   local raw=""
@@ -66,79 +55,94 @@ read_version() {
   printf '%s' "$raw"
 }
 
-CURRENT_VERSION="$(read_version "$VERSION_FILE")"
-[[ -n "$CURRENT_VERSION" ]] || CURRENT_VERSION="0"
+# REPO_DIR: dari agent.env (diisi install.sh), fallback ke file data/repodir.
+REPO_DIR="${REPO_DIR:-}"
+if [[ -z "$REPO_DIR" && -r "$REPO_FILE" ]]; then
+  REPO_DIR="$(sed -n "s/^REPO_DIR=[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}$/\1/p" "$REPO_FILE" | head -n 1)"
+fi
 
-mkdir -p "$UPDATE_DIR" "$(dirname "$LOCK_FILE")"
+if [[ -z "$REPO_DIR" ]]; then
+  log "REPO_DIR belum diatur (agent.env / ${REPO_FILE}); jalankan install.sh dari repo terlebih dahulu."
+  exit 1
+fi
+if [[ ! -d "$REPO_DIR" ]]; then
+  log "REPO_DIR tidak ditemukan: ${REPO_DIR}"
+  exit 1
+fi
+
+mkdir -p "$(dirname "$LOCK_FILE")"
 
 exec 9>"$LOCK_FILE"
 flock -n 9 || { log "self-update sedang berjalan, skip."; exit 0; }
 
-TMP_DIR="$(mktemp -d "${UPDATE_DIR}/.upd.XXXXXX")"
-trap 'rm -rf "$TMP_DIR"' EXIT
+# Cegah prompt kredensial Git saat dijalankan dari systemd/cron.
+export GIT_TERMINAL_PROMPT=0
 
-curl_opts=(-fsSL --max-time "$HTTP_TIMEOUT" --connect-timeout "$CURL_CONNECT_TIMEOUT")
-[[ "$TLS_INSECURE" == "1" ]] && curl_opts+=(-k)
-
-PKG_FILE="${TMP_DIR}/bundle.tar.gz"
-curl "${curl_opts[@]}" \
-  ${AGENT_ID:+-H "X-Agent-Id: ${AGENT_ID}"} \
-  ${AGENT_TOKEN:+-H "Authorization: Bearer ${AGENT_TOKEN}"} \
-  -o "$PKG_FILE" \
-  "$UPDATE_URL" || {
-  log "Gagal mengunduh paket update."
+if ! git -C "$REPO_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  log "REPO_DIR bukan repository Git: ${REPO_DIR}"
   exit 1
-}
+fi
 
-if [[ -n "$UPDATE_SHA256_URL" ]]; then
-  SUM_FILE="${TMP_DIR}/bundle.sha256"
-  curl "${curl_opts[@]}" -o "$SUM_FILE" "$UPDATE_SHA256_URL" || {
-    log "Gagal mengunduh sha256."
-    exit 1
-  }
-  expected="$(awk '{print $1}' "$SUM_FILE" | tr -d '[:space:]')"
-  actual="$(sha256sum "$PKG_FILE" | awk '{print $1}')"
-  if [[ -z "$expected" || "$expected" != "$actual" ]]; then
-    log "Checksum SHA256 tidak cocok."
-    exit 1
+branch="$(git -C "$REPO_DIR" symbolic-ref -q --short HEAD || true)"
+if [[ -z "$branch" ]]; then
+  log "Repo ${REPO_DIR} dalam kondisi detached HEAD; update dibatalkan."
+  exit 1
+fi
+
+if ! git -C "$REPO_DIR" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
+  log "Branch ${branch} belum memiliki upstream; update dibatalkan."
+  exit 1
+fi
+
+before="$(git -C "$REPO_DIR" rev-parse HEAD)"
+
+# 1. Tarik perubahan (fast-forward saja; perubahan lokal/divergen dibiarkan gagal).
+if ! git -C "$REPO_DIR" fetch --prune --quiet; then
+  log "git fetch gagal di ${REPO_DIR}; update dibatalkan."
+  exit 1
+fi
+if ! git -C "$REPO_DIR" merge --ff-only --quiet '@{u}' >/dev/null 2>&1; then
+  log "Tidak bisa fast-forward ke '@{u}' (perubahan lokal/divergen?); update dibatalkan."
+  exit 1
+fi
+
+after="$(git -C "$REPO_DIR" rev-parse HEAD)"
+if [[ "$before" == "$after" ]]; then
+  log "Repo ${branch} sudah terbaru (${after:0:8})."
+else
+  log "Repo ${branch} diperbarui: ${before:0:8} -> ${after:0:8}."
+fi
+
+# 2. Bandingkan versi terpasang dengan versi di repo.
+CURRENT_VERSION="$(read_version "$VERSION_FILE")"
+[[ -n "$CURRENT_VERSION" ]] || CURRENT_VERSION="0"
+REPO_VERSION="$(read_version "${REPO_DIR}/version")"
+
+if [[ -z "$REPO_VERSION" ]]; then
+  log "File version tidak ditemukan di ${REPO_DIR}; update dibatalkan."
+  exit 1
+fi
+
+if [[ "$REPO_VERSION" == "$CURRENT_VERSION" ]]; then
+  if [[ "$before" != "$after" ]]; then
+    log "Kode repo berubah tetapi versi tetap (${CURRENT_VERSION}); install.sh tidak dijalankan."
+  else
+    log "Sudah versi terbaru (${CURRENT_VERSION})."
   fi
-fi
-
-tar -xzf "$PKG_FILE" -C "$TMP_DIR"
-
-NEW_VERSION="$CURRENT_VERSION"
-if [[ -r "${TMP_DIR}/version" ]]; then
-  NEW_VERSION="$(read_version "${TMP_DIR}/version")"
-  [[ -n "$NEW_VERSION" ]] || NEW_VERSION="$CURRENT_VERSION"
-fi
-
-if [[ "$NEW_VERSION" == "$CURRENT_VERSION" ]]; then
-  log "Sudah versi terbaru (${CURRENT_VERSION})."
   exit 0
 fi
 
-if [[ -d "${TMP_DIR}/bin" ]]; then
-  for script in "${TMP_DIR}/bin/"*.sh; do
-    [[ -e "$script" ]] || continue
-    base="$(basename "$script")"
-    [[ "$base" == "pushall.sh" ]] && continue
-    cp -f "$script" "${BASE_DIR}/bin/${base}"
-    chmod +x "${BASE_DIR}/bin/${base}"
-  done
+INSTALLER="${REPO_DIR}/bin/install.sh"
+if [[ ! -x "$INSTALLER" ]]; then
+  log "install.sh tidak ditemukan/executable di ${REPO_DIR}/bin; update dibatalkan."
+  exit 1
 fi
 
-if [[ -d "${TMP_DIR}/systemd" ]]; then
-  for unit in "${TMP_DIR}/systemd/"*; do
-    [[ -e "$unit" ]] || continue
-    cp -f "$unit" "/etc/systemd/system/$(basename "$unit")"
-  done
-  systemctl daemon-reload
+# 3. Terapkan versi baru dengan installer dari repo.
+log "Versi berubah: ${CURRENT_VERSION} -> ${REPO_VERSION}; menjalankan ${INSTALLER}."
+if "$INSTALLER"; then
+  log "Update selesai: ${CURRENT_VERSION} -> ${REPO_VERSION}."
+else
+  log "install.sh gagal dijalankan; update tidak diterapkan."
+  exit 1
 fi
-
-printf '%s\n' "$NEW_VERSION" > "$VERSION_FILE"
-chmod 644 "$VERSION_FILE"
-
-systemctl restart server-agent-sync.timer server-agent-spool.timer server-agent-update.timer 2>/dev/null || true
-systemctl restart server-agent.service 2>/dev/null || true
-
-log "Update selesai: ${CURRENT_VERSION} -> ${NEW_VERSION}."

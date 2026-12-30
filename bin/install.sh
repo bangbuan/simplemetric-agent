@@ -24,6 +24,10 @@ set_env_var() {
   if grep -q "^${key}=" "$file"; then
     sed -i "s/^${key}=.*/${key}=\"${escaped}\"/" "$file"
   else
+    # Pastikan file diakhiri newline agar baris baru tidak menempel ke baris terakhir.
+    if [[ -s "$file" && -n "$(tail -c 1 "$file")" ]]; then
+      printf '\n' >> "$file"
+    fi
     printf '%s="%s"\n' "$key" "$val" >> "$file"
   fi
 }
@@ -94,12 +98,17 @@ mkdir -p \
   "${DATA_DIR}/logs" \
   "${DATA_DIR}/update"
 
-# Salin skrip bin/ kecuali pushall.sh (khusus repo)
+# Salin skrip bin/ kecuali pushall.sh (khusus repo).
+# Ditulis ke file sementara lalu mv (ganti inode) supaya aman bila install.sh
+# dipanggil dari self-update.sh yang sedang berjalan.
 for script in "${ROOT_DIR}/bin/"*.sh; do
   [[ -e "$script" ]] || continue
   base="$(basename "$script")"
   [[ "$base" == "pushall.sh" ]] && continue
-  cp -f "$script" "${INSTALL_ROOT}/bin/${base}"
+  tmp_dst="${INSTALL_ROOT}/bin/.${base}.tmp.$$"
+  cp -f "$script" "$tmp_dst"
+  chmod +x "$tmp_dst"
+  mv -f "$tmp_dst" "${INSTALL_ROOT}/bin/${base}"
 done
 chmod +x "${INSTALL_ROOT}/bin/"*.sh
 
@@ -113,6 +122,9 @@ printf '%s\n' "$AGENT_ID_VAL" > "${DATA_DIR}/agentid"
 printf '%s\n' "$TOKEN_VAL" > "${DATA_DIR}/token"
 
 [[ -f "${ROOT_DIR}/version" ]] && cp -f "${ROOT_DIR}/version" "${DATA_DIR}/version"
+
+# Simpan lokasi repo (dipakai self-update.sh untuk git pull) ke production.
+set_env_var "REPO_DIR" "$ROOT_DIR" "$ENV_FILE"
 printf 'REPO_DIR="%s"\n' "$ROOT_DIR" > "${DATA_DIR}/repodir"
 
 chmod 750 \
@@ -148,3 +160,4 @@ systemctl enable --now server-agent-update.timer
 systemctl enable --now server-agent.service
 
 echo "Install/update selesai di ${INSTALL_ROOT}."
+echo "REPO_DIR   : ${ROOT_DIR} (disimpan di ${ENV_FILE} & ${DATA_DIR}/repodir)"
